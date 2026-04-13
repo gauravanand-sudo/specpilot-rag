@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SpecPilot RAG</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <section class="hero">
+        <p class="eyebrow">Real Retrieval-Augmented Generation Demo</p>
+        <h1>Ask long technical docs and get grounded answers back.</h1>
+        <p class="lede">
+          SpecPilot RAG combines lexical retrieval, a Hugging Face PyTorch reranker,
+          and an LLM answer stage over a small engineering knowledge base.
+        </p>
+      </section>
+
+      <section class="workspace">
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <p class="panel-kicker">Query</p>
+              <h2>Technical question</h2>
+            </div>
+            <button id="ask-button" class="primary">Run pipeline</button>
+          </div>
+
+          <textarea id="query-input" spellcheck="false">Which sequence enables low-power mode without breaking the wake-up interrupt path?</textarea>
+
+          <div class="examples">
+            {% for query in example_queries %}
+            <button class="ghost example-button" data-query="{{ query }}">{{ query }}</button>
+            {% endfor %}
+          </div>
+        </div>
+
+        <div class="panel side-panel">
+          <div class="panel-head compact">
+            <div>
+              <p class="panel-kicker">Pipeline</p>
+              <h2>What is running</h2>
+            </div>
+          </div>
+          <div class="stack">
+            <div class="stack-card">
+              <strong>Retrieval</strong>
+              <span>Lexical search over chunked technical notes</span>
+            </div>
+            <div class="stack-card">
+              <strong>Reranking</strong>
+              <span>PyTorch cross-encoder on top candidates</span>
+            </div>
+            <div class="stack-card">
+              <strong>Generation</strong>
+              <span>LLM answer constrained by retrieved context</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="results-grid">
+        <article class="panel result-panel">
+          <div class="panel-head compact">
+            <div>
+              <p class="panel-kicker">Answer</p>
+              <h2>Grounded response</h2>
+            </div>
+          </div>
+          <div id="answer-box" class="answer-box empty">Run the pipeline to generate an answer.</div>
+        </article>
+
+        <article class="panel result-panel">
+          <div class="panel-head compact">
+            <div>
+              <p class="panel-kicker">Retrieval</p>
+              <h2>Initial candidate search</h2>
+            </div>
+          </div>
+          <div id="retrieval-box" class="list-box empty">No retrieval trace yet.</div>
+        </article>
+
+        <article class="panel result-panel wide">
+          <div class="panel-head compact">
+            <div>
+              <p class="panel-kicker">Citations</p>
+              <h2>Evidence sent into the LLM</h2>
+            </div>
+          </div>
+          <div id="citation-box" class="list-box empty">No citations yet.</div>
+        </article>
+      </section>
+    </main>
+
+    <script>
+      const queryInput = document.getElementById("query-input");
+      const askButton = document.getElementById("ask-button");
+      const answerBox = document.getElementById("answer-box");
+      const retrievalBox = document.getElementById("retrieval-box");
+      const citationBox = document.getElementById("citation-box");
+
+      document.querySelectorAll(".example-button").forEach((button) => {
+        button.addEventListener("click", () => {
+          queryInput.value = button.dataset.query;
+        });
+      });
+
+      askButton.addEventListener("click", async () => {
+        askButton.disabled = true;
+        askButton.textContent = "Running...";
+        answerBox.className = "answer-box";
+        answerBox.textContent = "Loading models, retrieving evidence, reranking, and generating answer...";
+
+        try {
+          const response = await fetch("/api/ask", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ query: queryInput.value }),
+          });
+
+          if (!response.ok) {
+            const data = await response.json().catch(() => ({}));
+            throw new Error(data.detail || "Query failed.");
+          }
+
+          const result = await response.json();
+          renderAnswer(result);
+        } catch (error) {
+          answerBox.className = "answer-box error";
+          answerBox.textContent = error.message || "Something went wrong.";
+        } finally {
+          askButton.disabled = false;
+          askButton.textContent = "Run pipeline";
+        }
+      });
+
+      function renderAnswer(result) {
+        answerBox.className = "answer-box";
+        answerBox.textContent = result.answer;
+
+        retrievalBox.className = "list-box";
+        retrievalBox.innerHTML = result.retrieval
+          .map(
+            (item) => `
+              <div class="list-card">
+                <div class="list-row">
+                  <strong>${escapeHtml(item.title)}</strong>
+                  <span>${item.combined_score}</span>
+                </div>
+                <p>${escapeHtml(item.section)}</p>
+                <div class="meta">dense ${item.dense_score} · sparse ${item.sparse_score}</div>
+              </div>
+            `
+          )
+          .join("");
+
+        citationBox.className = "list-box";
+        citationBox.innerHTML = result.citations
+          .map(
+            (item) => `
+              <div class="list-card citation-card">
+                <div class="list-row">
+                  <strong>[${item.id}] ${escapeHtml(item.title)}</strong>
+                  <span>rerank ${item.rerank_score}</span>
+                </div>
+                <p>${escapeHtml(item.section)} · ${escapeHtml(item.source_path)}</p>
+                <div class="citation-text">${escapeHtml(item.text)}</div>
+              </div>
+            `
+          )
+          .join("");
+      }
+
+      function escapeHtml(value) {
+        return value
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;")
+          .replaceAll("'", "&#39;");
+      }
+    </script>
+  </body>
+  </html>

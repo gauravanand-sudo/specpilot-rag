@@ -1,0 +1,1 @@
+"""SpecPilot RAG application package."""
